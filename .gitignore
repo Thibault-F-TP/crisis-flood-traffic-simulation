@@ -1,0 +1,38 @@
+# Eclipse / GAMA
+.metadata/
+*.log
+*.tmp
+cache/
+
+# Mac
+.DS_Store
+
+# Fichiers temporaires GAMA
+*.simulation
+
+# Fichiers générés automatiquement par GAMA
+.gama_application_workspace
+.built_in_models_*
+
+# Fichiers internes à GAMA
+.settings/
+
+.venv/
+venv/
+__pycache__/
+
+# Fichiers de données (Shapefiles générés automatiquement — non versionnés par défaut)
+map-generator/includes/
+*.shp
+*.dbf
+*.shx
+*.prj
+*.cpg
+
+# Résultats de simulation
+*.csv
+crisis-traffic/results/resultats.csv
+
+# === Exception : données de simulation Chevreuse (partagées entre tous les membres) ===
+# Ces fichiers sont nécessaires pour lancer la simulation sans rien régénérer.
+!crisis-traffic/includes/chevreuse/**

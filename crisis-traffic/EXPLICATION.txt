@@ -1,0 +1,180 @@
+Modele de trafic routier en situation de crise
+
+Remarque sur la nomenclature
+Certaines donnees GIS proviennent toujours des dossiers "v2", notamment :
+- includes/v2/buildings/buildingsv2.shp
+- includes/v2/roads/roadsv2.shp
+
+But du modele
+Le modele simule une crise apparaissant sur une ville.
+Chaque personne doit alors choisir un comportement de reponse parmi trois possibilites :
+- rentrer chez elle
+- aller sur son lieu de travail
+- evacuer la zone
+
+La simulation cherche ensuite a representer :
+- le choix d'un mode de transport
+- les deplacements sur un graphe routier
+- l'effet local de la congestion automobile
+- l'usage de points d'evacuation definis dynamiquement par l'utilisateur
+
+Structure generale
+Le modele repose sur cinq types principaux d'agents :
+- building : batiments issus du shapefile des constructions
+- road : routes issues du shapefile routier
+- people : habitants ou travailleurs qui doivent rejoindre une destination
+- car : vehicule associe a certaines personnes
+- crisis : agent unique qui porte les proportions de comportements face a la crise
+
+Un sixieme type d'agent, exit_point, represente les sorties d'evacuation.
+Ces points sont definis pendant la simulation par l'utilisateur et affiches en rouge.
+
+Initialisation
+Au lancement :
+- les batiments et les routes sont crees a partir des shapefiles
+- un graphe routier est construit a partir des routes
+- le poids de chaque arc du graphe est la longueur de la route correspondante
+- une crise unique est creee avec un type aleatoire et une repartition aleatoire des objectifs
+- chaque personne recoit un domicile et un lieu de travail
+- chaque personne commence soit chez elle soit a son travail
+- certaines personnes possedent une voiture, qui peut etre avec elles, a la maison ou au travail
+
+Graphe routier
+Le graphe routier est construit directement a partir de la couche roads.
+La commande utilisee associe a chaque route un poids egal a sa longueur.
+Le graphe sert a deux choses :
+- calculer les itineraire des agents
+- comparer plusieurs points d'evacuation et choisir celui qui minimise la distance de plus court chemin
+
+Choix de l'objectif
+Chaque agent people tire d'abord une preference initiale :
+- go_home
+- go_work
+- evacuate
+
+Cette preference est conservee dans preferred_objective.
+L'objectif reellement suivi, stocke dans objective, peut ensuite etre adapte selon l'etat du systeme.
+
+Gestion des exit points
+Les exit points ne sont plus choisis aleatoirement par le modele.
+Ils sont definis par l'utilisateur dans l'interface GAMA.
+
+Deux modes d'edition sont proposes :
+- ajout par clic
+- suppression du point le plus proche du clic
+
+Un bouton permet aussi de supprimer tous les exit points.
+
+Si plusieurs exit points existent, un agent qui veut evacuer choisit celui dont la distance est minimale sur le graphe routier pondere par la longueur des routes.
+Autrement dit, le choix ne depend pas de la distance "a vol d'oiseau", mais bien du plus court chemin sur le reseau de voirie.
+
+Absence temporaire d'exit point
+Si un agent a pour preference evacuate mais qu'aucun exit point n'est encore defini :
+- il ne reste pas bloque
+- il est temporairement redirige vers go_home ou go_work
+- ce choix temporaire se fait selon la destination la plus proche sur le graphe
+
+Des qu'un premier exit point est ajoute, ces agents peuvent etre reroutes vers une vraie sortie d'evacuation.
+
+Choix du mode de transport
+Une fois la destination choisie, chaque agent estime :
+- une duree de marche
+- une duree en voiture
+
+La voiture n'est retenue que si elle est disponible immediatement et si elle est plus avantageuse que la marche.
+Sinon, l'agent se deplace a pied.
+
+Deplacement et congestion
+Les deplacements utilisent le graphe routier quand un chemin existe.
+
+Pour les voitures, la vitesse est calculee a chaque pas de temps via le modele IDM
+(Intelligent Driver Model), qui est le standard en simulation de trafic microscopique.
+
+Principe general de l'IDM :
+- a chaque pas de temps, le modele calcule une acceleration (positive ou negative)
+- la vitesse est ensuite mise a jour progressivement, jamais de maniere instantanee
+- cela produit des accelerations douces, des freinages progressifs et des files naturelles
+
+Sans vehicule devant (route libre) :
+- le conducteur accelere doucement vers sa vitesse desiree v0
+- l'acceleration suit la loi : a * (1 - (v/v0)^4)
+- a vitesse libre, l'acceleration est nulle et la voiture roule a vitesse constante
+
+Avec un vehicule devant (suivi de vehicule) :
+- le modele calcule un espacement desire s* tenant compte de la vitesse actuelle,
+  du headway temporel desire (1.5 s) et de la vitesse relative avec le leader
+- l'acceleration est reduite selon (s*/gap)^2 : plus on est proche, plus on freine fort
+- en cas de rapprochement tres fort, l'acceleration peut devenir fortement negative
+  (freinage d'urgence emergent, sans qu'il soit programme explicitement)
+
+Limites de vitesse par type de route :
+- chaque route possede desormais une limite de vitesse propre selon son type
+- motorway : 90 km/h
+- trunk : 70 km/h
+- primary, secondary, tertiary : 50 km/h
+- residential et autres : 30 km/h
+- la vitesse cible d'un conducteur est le minimum entre sa vitesse desiree et la limite de la route
+
+Heterogeneite des conducteurs :
+- chaque conducteur recoit a sa creation une vitesse desiree individuelle
+- cette vitesse est tiree d'une distribution gaussienne centree sur la vitesse libre globale
+  avec un ecart-type de 15%
+- elle est bornee entre 30 km/h et 130% de la vitesse libre
+- certains conducteurs sont naturellement plus rapides ou plus prudents que d'autres
+
+Ces trois mecanismes combinent des comportements macroscopiques (limites par route)
+et microscopiques (suivi realiste, heterogeneite) pour produire une congestion emergente
+sans aucune regle de stop explicite.
+
+Visualisation
+Dans l'affichage :
+- les batiments sont dessines en gris clair
+- les routes sont colorees selon leur importance routiere (motorway, trunk, primary, secondary, tertiary, residential, puis autres)
+- leur epaisseur peut etre activee ou desactivee via le parametre "Use road importance width"
+- les personnes a pied apparaissent en jaune
+- les voitures actives apparaissent en rouge
+- les personnes arrivees apparaissent en vert
+- les exit points sont dessines en rouge
+- l'agent crisis est dessine en orange pour ne pas etre confondu avec les exit points
+
+Experiment d'inspection de carte
+Un experiment supplementaire, road_map_inspector, permet de charger uniquement les buildings et les roads.
+Il sert a inspecter la maniere dont GAMA lit les donnees GIS sans lancer la simulation de crise.
+
+Dans cet experiment :
+- chaque route garde sa couleur de simulation
+- l'epaisseur suit l'importance de la route si le parametre dedie est actif
+- un point vert marque le debut de la route
+- un point rouge marque sa fin
+- une fleche indique le sens retenu pour l'affichage
+
+Le sens d'affichage est determine ainsi :
+- oneway = yes, 1 ou true : sens du trait importe
+- oneway = -1 : sens inverse
+- oneway = no ou valeur absente : sens choisi aleatoirement a l'initialisation
+
+Interaction utilisateur dans GAMA
+Dans l'experience GUI, l'utilisateur peut :
+- activer "Enable click-to-add exit points" puis cliquer sur la carte pour ajouter des sorties
+- activer "Enable click-to-remove nearest exit point" puis cliquer sur la carte pour supprimer la sortie la plus proche
+- utiliser "Clear all exit points" pour tout effacer
+
+Il est preferable de n'activer qu'un seul mode de clic a la fois.
+
+Fin de simulation
+La simulation s'arrete automatiquement lorsqu'il ne reste plus aucun agent en mouvement apres quelques cycles de chauffe.
+Le modele distingue alors :
+- une evacuation complete si tous les agents sont arrives
+- une situation bloquee si certains agents restent immobilises sans pouvoir atteindre leur destination
+
+Resume
+Le modele actuel fournit une base de simulation deja riche :
+- routage sur graphe pondere
+- arbitrage marche/voiture
+- congestion locale entre vehicules via le modele IDM
+- limites de vitesse differenciees par type de route
+- vitesse desiree individuelle par conducteur (distribution gaussienne)
+- sorties d'evacuation definies interactivement
+- reroutage automatique des agents vers la meilleure sortie disponible
+
+Il constitue une base exploitable pour de futures extensions, par exemple la gestion fine du sens des routes, des capacites d'axes ou d'autres politiques d'evacuation.

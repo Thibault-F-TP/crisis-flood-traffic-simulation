@@ -1,0 +1,274 @@
+Objectif final
+
+Produire trois fichiers :
+	•	roads_clean.shp (réseau routier exploitable)
+	•	nodes.shp (intersections)
+	•	buildings.shp (bâtiments avec type home/work)
+
+Tous en projection métrique EPSG:2154.
+
+⸻
+
+1. Fond de carte (optionnel)
+
+Menu :
+Web → QuickMapServices → OSM Standard
+
+Utilisé uniquement pour visualisation.
+
+⸻
+
+2. Téléchargement des données OSM (QuickOSM)
+
+Routes
+	•	Key = highway
+	•	Value = (vide)
+	•	In = Canvas extent
+
+Bâtiments
+	•	Key = building
+	•	Value = (vide)
+
+⸻
+
+3. Filtrage des routes
+
+Clic droit sur la couche highway → Filtrer :
+
+"highway" IN ('motorway','trunk','primary','secondary','tertiary','residential')
+
+
+⸻
+
+4. Export en GeoPackage avec reprojection (passage en mètres)
+
+Routes
+
+Clic droit → Export → Save Features As
+	•	Format : GeoPackage (.gpkg)
+	•	Nom : roads_raw.gpkg
+	•	CRS : EPSG:2154
+
+Bâtiments
+	•	Nom : buildings_raw.gpkg
+	•	CRS : EPSG:2154
+
+ATTENTION Sources d’erreurs possibles :
+	•	noms de fichiers trop longs
+	•	mauvais emplacement
+	•	trop de colonnes pour shapefile
+	•	projection non métrique
+
+À partir de maintenant, travailler uniquement avec ces couches.
+
+⸻
+
+5. Correction des géométries
+
+Processing → Fix geometries
+	•	Input : roads_raw
+	•	Output : roads_fixed
+
+(Faire aussi pour buildings si nécessaire)
+
+⸻
+
+6. Simplification des géométries
+
+Vector → Geometry → Simplify
+	•	Input : roads_fixed
+	•	Tolérance : 5 à 10 m
+	•	Output : roads_simplified
+
+Objectif : accélérer les calculs.
+
+⸻
+
+7. Snap des routes
+
+Processing → Snap geometries to layer
+	•	Input = roads_simplified
+	•	Reference = roads_simplified
+	•	Tolerance = 5 à 10 m
+	•	Behavior = Prefer closest point
+	•	Output : roads_snapped
+
+⸻
+
+8. Découpage aux intersections -> nécessaire en théorie mais QGIS chiant donc ne pas faire
+Sans split → votre calcul de turn_angle ne se déclenche jamais sur les intersections intermédiaires, les voitures traversent sans ralentir
+Sans split → degree est toujours 2, donc GAMA ne détecte aucun carrefour
+Sans split → les agents ne peuvent pas tourner au milieu d'un segment, seulement à ses extrémités
+
+Processing → Split with lines
+	•	Input = roads_snapped
+	•	Overlay = roads_snapped
+	•	Output : roads_split
+
+⸻
+
+9. Filtrage des petits segments
+
+Filtre :
+
+length($geometry) > 20
+
+Recommandé :
+
+length($geometry) > 20 AND "highway" != 'service'
+
+
+⸻
+
+10. Création des nœuds
+
+Extraction des sommets
+
+Processing → Extract vertices
+	•	Input : roads_split
+	•	Output : vertices
+
+Suppression des doublons
+
+Processing → Delete duplicate geometries
+	•	Output : nodes
+
+⸻
+
+11. Préparation des bâtiments (TRÈS IMPORTANT)
+
+11.1 Calcul de la surface des bâtiments
+
+Dans la couche buildings_raw :
+	1.	Ouvrir la table attributaire
+	2.	Field Calculator
+	3.	Create new field :
+	•	Nom : area_m2
+	•	Type : Decimal number
+	4.	Expression :
+
+$area
+
+→ Surface en m².
+
+⸻
+
+11.2 Supprimer les petits bâtiments
+
+Dans la table attributaire → Select by expression (ε) :
+
+"area_m2" > 20
+
+Puis :
+	•	Export → Save Selected Features As
+	•	Nom : buildings_clean.gpkg
+	•	CRS : EPSG:2154
+
+⸻
+
+11.3 Création du type de bâtiment (home / work)
+
+Sur la couche buildings_clean :
+
+Field Calculator → Create new field :
+	•	Nom : type_bat
+	•	Type : Text
+	•	Expression :
+
+CASE
+WHEN "building" IN ('house','residential','apartments','detached','semidetached_house') THEN 'home'
+WHEN "building" IN ('industrial','commercial','office','retail','warehouse') THEN 'work'
+WHEN "amenity" IS NOT NULL THEN 'work'
+WHEN "shop" IS NOT NULL THEN 'work'
+WHEN "area_m2" < 300 THEN 'home'
+WHEN "area_m2" >= 300 THEN 'work'
+ELSE 'other'
+END
+
+
+⸻
+
+11.4 (Optionnel) Nombre d’étages
+
+Créer champ :
+	•	Nom : levels
+	•	Expression :
+
+coalesce("building:levels",1)
+
+
+⸻
+
+12. Export final (très détaillé)
+
+A. Export des routes → roads_clean.shp
+
+Garder uniquement :
+	•	full_id
+	•	osm_id
+	•	highway
+	•	max_speed
+
+CRS : EPSG:2154
+
+⸻
+
+B. Export des nœuds → nodes.shp
+
+CRS : EPSG:2154
+
+⸻
+
+C. Export des bâtiments → buildings.shp
+
+Très important : shapefile limite 10 caractères → renommer champs :
+
+Nom original	Nom export
+type_bat	type_bat
+area_m2	area_m2
+building:levels	levels
+
+Garder uniquement :
+	•	type_bat: work / home
+	•	area_m2
+	•	levels
+
+CRS : EPSG:2154
+
+⸻
+
+Points critiques
+
+Projection
+
+Toutes les couches en EPSG:2154 avant :
+	•	calcul surface
+	•	snap
+	•	longueur
+	•	export
+
+Ordre des étapes
+
+Respecter :
+
+Filtrage → Export → Fix → Simplify → Snap → Split → Filtre longueur → Nodes → Buildings area → type_bat → Export
+
+Shapefile
+	•	max 10 caractères
+	•	pas de “:”
+	•	peu de colonnes
+	•	noms courts
+
+Chemin d’export
+	•	Chemin complet
+	•	Pas de “./”
+	•	Noms courts
+
+⸻
+
+Résultat final
+
+Fichier	Contenu
+roads_clean.shp	réseau routier
+nodes.shp	intersections
+buildings.shp	bâtiments avec home/work

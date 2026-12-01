@@ -1,0 +1,86 @@
+RESUME MODELISATION ROUTIERE - SIMULATION DE CRISE
+===================================================
+
+
+TYPES DE ROUTES ET LEURS PROPRIETES
+-------------------------------------
+
+Six types de routes sont utilisés, issus de la classification OSM et filtrés dans QGIS :
+
+motorway (autoroute) : vitesse libre 130 km/h, capacité 50 véhicules par tick. Ne doit pas être splittée car les croisements sont des ponts ou échangeurs sans intersection réelle au sol.
+
+trunk (route express / 2x2 voies) : vitesse libre 110 km/h, capacité 30 véhicules par tick. Même remarque que motorway pour le split.
+
+primary (nationale) : vitesse libre 80 km/h, capacité 20 véhicules par tick.
+
+secondary (départementale) : vitesse libre 60 km/h, capacité 12 véhicules par tick.
+
+tertiary (communale) : vitesse libre 50 km/h, capacité 6 véhicules par tick.
+
+residential (rue résidentielle) : vitesse libre 30 km/h, capacité 3 véhicules par tick.
+
+Ces valeurs sont à ajouter dans roads_clean.shp via Field Calculator dans QGIS avant import dans GAMA, sous les champs speed_free et capacity. Le champ max_speed d'OSM est souvent vide en pratique, donc speed_free calculé par type est la meilleure option.
+
+
+SENS DE CIRCULATION
+--------------------
+
+Une seule couche de routes est nécessaire. Le sens de circulation est géré via l'attribut oneway déjà présent dans les données OSM :
+- oneway = yes : sens unique dans la direction de numérisation du trait
+- oneway = -1 : sens unique inversé
+- oneway = no ou absent : bidirectionnel
+
+Dans GAMA, on utilise des directed-link-breed (liens dirigés). Pour une route bidirectionnelle, deux arcs opposés sont créés entre les mêmes noeuds, chacun portant sa propre charge de trafic. La construction du graphe lit l'attribut oneway à l'import et ne crée le lien retour que si la route est bidirectionnelle.
+
+
+CALCUL DES VITESSES ET PRISE EN COMPTE DE LA CONGESTION
+---------------------------------------------------------
+
+Trois mécanismes sont combinés dans GAMA :
+
+
+1. Congestion par arc - formule BPR (Bureau of Public Roads)
+
+C'est le mécanisme principal. A chaque tick, la vitesse réelle sur chaque segment est recalculée selon le ratio entre la charge actuelle et la capacité du segment :
+
+vitesse_reelle = speed_free / (1 + 0.15 * (charge / capacite) ^ 4)
+
+Avec les valeurs standard alpha = 0.15 et beta = 4. Quand la charge est faible la vitesse reste proche de speed_free. Quand la charge dépasse la capacité la vitesse chute fortement. C'est une amélioration directe de la V1 qui appliquait une baisse de vitesse globale : ici chaque arc a sa propre congestion indépendante.
+
+
+2. Vérification de l'espace devant l'agent
+
+Chaque voiture regarde dans un rayon de 10 mètres devant elle sur son arc courant. Si une autre voiture est présente dans cette zone, l'agent réduit sa vitesse ou s'arrête. Ce mécanisme est complémentaire à la formule BPR : la BPR capture la congestion globale de l'arc, la vérification locale capture les interactions directes entre véhicules proches.
+
+
+3. Ralentissement aux virages et intersections
+
+Le calcul de l'angle de virage repose sur un échantillonnage géométrique local plutôt que sur la direction globale des segments, ce qui est plus robuste pour les routes courbes.
+
+Au moment où un agent change de segment, on prélève un point à N mètres du noeud sur chaque segment (N = 2 mètres pour les residential, 4 mètres pour les autres types). On calcule ensuite l'angle entre le vecteur d'arrivée (point_echantillon_1 vers noeud) et le vecteur de départ (noeud vers point_echantillon_2). La déviation est la différence entre ces deux directions, comprise entre 0 et 180 degrés.
+
+Protection nécessaire : si un segment est plus court que la distance d'échantillonnage, il faut borner la fraction entre 0 et 1 pour éviter un crash.
+
+Le comportement de l'agent dépend ensuite du degré du noeud (nombre de routes qui y convergent) :
+
+Degré 2 (virage simple, deux routes) : pas de vérification de priorité, uniquement un ralentissement proportionnel à l'angle. Un virage à 30 degrés donne un facteur de vitesse de 0.9, à 90 degrés de 0.7, à 150 degrés de 0.5.
+
+Degré 3 ou plus (intersection, carrefour) : l'agent vérifie si des voitures arrivent depuis d'autres segments dans un rayon de 15 mètres. Si oui, il s'arrête et attend. Si non, il ralentit à 50% de sa vitesse courante avant de traverser. En cas de conflit simultané entre deux voitures, la priorité est donnée à celle qui circule sur la route de rang supérieur (motorway > primary > secondary > tertiary > residential).
+
+
+ORDRE D'EXECUTION A CHAQUE TICK DANS GAMA
+------------------------------------------
+
+1. Recalcul de la congestion sur chaque arc via la formule BPR
+2. Pour chaque voiture :
+   - Vérification de l'espace dans les 10 mètres devant
+   - Si changement de segment imminent : calcul de l'angle par échantillonnage à N mètres, application du comportement selon le degré du noeud et vérification de priorité si intersection
+   - Sinon : avancer à la vitesse courante issue de la BPR
+
+
+POINT IMPORTANT SUR LE SPLIT WITH LINES DANS QGIS
+---------------------------------------------------
+
+Le split with lines est indispensable pour que GAMA détecte les intersections intermédiaires le long des routes longues. Sans lui, une nationale traversée par cinq rues reste un segment unique avec seulement deux noeuds, et GAMA ne voit aucun carrefour au milieu.
+
+En revanche, les couches motorway et trunk ne doivent pas être incluses dans le split car leurs croisements sont des ponts ou échangeurs sans contact réel au sol. Les splitter génère de faux noeuds et fragmente le réseau. La méthode correcte est de filtrer ces types avant le split puis de les fusionner avec le reste après.
